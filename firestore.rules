@@ -1,0 +1,318 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'mahmoud.mansour1131977@gmail.com'
+      );
+    }
+
+    function isStringBounded(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNonNegNumber(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidBranch(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'code', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'code', 'city', 'address', 'phone', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isStringBounded(data.name, 1, 100)
+        && isStringBounded(data.code, 1, 30)
+        && (!('city' in data) || isStringBounded(data.city, 0, 80))
+        && (!('address' in data) || isStringBounded(data.address, 0, 200))
+        && (!('phone' in data) || isStringBounded(data.phone, 0, 30))
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWarehouse(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'code', 'branchId', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'code', 'branchId', 'location', 'managerName', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isStringBounded(data.name, 1, 100)
+        && isStringBounded(data.code, 1, 30)
+        && isValidId(data.branchId)
+        && (!('location' in data) || isStringBounded(data.location, 0, 150))
+        && (!('managerName' in data) || isStringBounded(data.managerName, 0, 100))
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'ownerId', 'sku', 'name', 'category', 'unit',
+          'costPrice', 'retailPrice', 'wholesalePrice', 'vipPrice',
+          'minStock', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'sku', 'name', 'category', 'unit',
+          'costPrice', 'retailPrice', 'wholesalePrice', 'vipPrice',
+          'minStock', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isStringBounded(data.sku, 1, 60)
+        && isStringBounded(data.name, 1, 140)
+        && isStringBounded(data.category, 1, 60)
+        && isStringBounded(data.unit, 1, 30)
+        && isNonNegNumber(data.costPrice)
+        && isNonNegNumber(data.retailPrice)
+        && isNonNegNumber(data.wholesalePrice)
+        && isNonNegNumber(data.vipPrice)
+        && isNonNegNumber(data.minStock)
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInventory(data) {
+      return data.keys().hasAll(['ownerId', 'warehouseId', 'productId', 'quantity', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'warehouseId', 'productId', 'quantity', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.warehouseId)
+        && isValidId(data.productId)
+        && isNonNegNumber(data.quantity)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmployee(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'role', 'branchId', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'role', 'branchId', 'phone', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isStringBounded(data.name, 1, 100)
+        && data.role in ['manager', 'cashier', 'warehouse_keeper', 'sales_rep']
+        && isValidId(data.branchId)
+        && (!('phone' in data) || isStringBounded(data.phone, 0, 30))
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSale(data) {
+      return data.keys().hasAll([
+          'ownerId', 'invoiceNumber', 'branchId', 'warehouseId', 'employeeId',
+          'paymentMethod', 'items', 'totalAmount', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'invoiceNumber', 'branchId', 'warehouseId', 'employeeId',
+          'customerName', 'paymentMethod', 'items', 'totalAmount', 'status', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isStringBounded(data.invoiceNumber, 1, 40)
+        && isValidId(data.branchId)
+        && isValidId(data.warehouseId)
+        && isValidId(data.employeeId)
+        && (!('customerName' in data) || isStringBounded(data.customerName, 0, 100))
+        && data.paymentMethod in ['cash', 'card', 'transfer']
+        && data.items is list
+        && data.items.size() >= 1
+        && data.items.size() <= 25
+        && data.items[0] is map
+        && isNonNegNumber(data.totalAmount)
+        && data.status in ['completed', 'cancelled']
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /branches/{branchId} {
+      allow get: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(branchId)
+        && isValidBranch(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(branchId)
+        && isValidBranch(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'city', 'address', 'phone', 'isActive', 'updatedAt'])
+        );
+      allow delete: if isVerified() && isValidId(branchId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /warehouses/{warehouseId} {
+      allow get: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(warehouseId)
+        && isValidWarehouse(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && getAfter(/databases/$(database)/documents/branches/$(incoming().branchId)).data.ownerId == request.auth.uid;
+      allow update: if isVerified()
+        && isValidId(warehouseId)
+        && isValidWarehouse(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && getAfter(/databases/$(database)/documents/branches/$(incoming().branchId)).data.ownerId == request.auth.uid
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'branchId', 'location', 'managerName', 'isActive', 'updatedAt'])
+        );
+      allow delete: if isVerified() && isValidId(warehouseId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /products/{productId} {
+      allow get: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'sku', 'name', 'category', 'unit', 'costPrice', 'retailPrice',
+            'wholesalePrice', 'vipPrice', 'minStock', 'isActive', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerified() && isValidId(productId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /inventory/{inventoryId} {
+      allow get: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(inventoryId)
+        && isValidInventory(incoming())
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/warehouses/$(incoming().warehouseId))
+        && getAfter(/databases/$(database)/documents/warehouses/$(incoming().warehouseId)).data.ownerId == request.auth.uid
+        && existsAfter(/databases/$(database)/documents/products/$(incoming().productId))
+        && getAfter(/databases/$(database)/documents/products/$(incoming().productId)).data.ownerId == request.auth.uid;
+      allow update: if isVerified()
+        && isValidId(inventoryId)
+        && isValidInventory(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().warehouseId == existing().warehouseId
+        && incoming().productId == existing().productId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt'])
+        );
+      allow delete: if isVerified() && isValidId(inventoryId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /employees/{employeeId} {
+      allow get: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(employeeId)
+        && isValidEmployee(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && getAfter(/databases/$(database)/documents/branches/$(incoming().branchId)).data.ownerId == request.auth.uid;
+      allow update: if isVerified()
+        && isValidId(employeeId)
+        && isValidEmployee(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && getAfter(/databases/$(database)/documents/branches/$(incoming().branchId)).data.ownerId == request.auth.uid
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'branchId', 'phone', 'isActive', 'updatedAt'])
+        );
+      allow delete: if isVerified() && isValidId(employeeId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /sales/{saleId} {
+      allow get: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(saleId)
+        && isValidSale(incoming())
+        && incoming().status == 'completed'
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && getAfter(/databases/$(database)/documents/branches/$(incoming().branchId)).data.ownerId == request.auth.uid
+        && existsAfter(/databases/$(database)/documents/warehouses/$(incoming().warehouseId))
+        && getAfter(/databases/$(database)/documents/warehouses/$(incoming().warehouseId)).data.ownerId == request.auth.uid
+        && existsAfter(/databases/$(database)/documents/employees/$(incoming().employeeId))
+        && getAfter(/databases/$(database)/documents/employees/$(incoming().employeeId)).data.ownerId == request.auth.uid;
+      allow update: if isVerified()
+        && isValidId(saleId)
+        && isValidSale(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && existing().status != 'cancelled'
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            incoming().status == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Bootstrapped admins lookup (read-only from client)
+    match /admins/{userId} {
+      allow get: if isVerified() && request.auth.uid == userId;
+      allow list, create, update, delete: if false;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "ميزان المخازن والمبيعات",
+  "description": "نظام متكامل لإدارة مبيعات المنتجات وأرصدة المخازن والأسعار المتعددة والفروع والموظفين مع تنبيهات صوتية لانخفاض المخزون.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
